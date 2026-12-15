@@ -9,3 +9,5 @@
 
 默认数据位置：%LOCALAPPDATA%\SPFinder 。不要分享其中的设置、数据库或授权文件。
 若已启用便携模式，请备份并迁移 portable.flag 和 userdata 文件夹。
+
+项目许可和第三方声明见 _internal 下的 LICENSE 与 THIRD_PARTY_NOTICES.txt。

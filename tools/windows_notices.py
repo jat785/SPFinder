@@ -14,7 +14,7 @@ def main():
         ),
         (
             "Microsoft runtime components are subject to their respective Microsoft "
-            "license terms. See also the notices under _internal."
+            "license terms. See also the notices in this directory."
         ),
         f"Python {sys.version.split()[0]}",
         (Path(sys.base_prefix) / "LICENSE.txt").read_text(encoding="utf-8-sig"),
@@ -41,7 +41,7 @@ def main():
             if not text:
                 raise SystemExit(f"Empty license: {file}")
             notices.append(f"--- {file} ---\n{text}")
-    Path("dist/SPFinder/THIRD_PARTY_NOTICES.txt").write_text(
+    Path("dist/SPFinder/_internal/THIRD_PARTY_NOTICES.txt").write_text(
         "\n\n".join(notices) + "\n", encoding="utf-8-sig"
     )
 

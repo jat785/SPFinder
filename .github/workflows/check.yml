@@ -1,5 +1,13 @@
 name: Test and build SPFinder
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      test_model:
+        description: Download the pinned model (~355 MiB) and test the extracted EXE on local images
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -46,7 +54,9 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'SPFinder 解压测试'
           Expand-Archive -LiteralPath dist/SPFinder-Windows-x64-CPU.zip -DestinationPath $out
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          & .\.build-venv\Scripts\python.exe tests/smoke.py "$out\SPFinder\SPFinder.exe"
+          $options = @()
+          if ('${{ inputs.test_model }}' -eq 'true') { $options += '--download-test-model' }
+          & .\.build-venv\Scripts\python.exe tests/smoke.py "$out\SPFinder\SPFinder.exe" @options
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "SPFinder-Windows-x64-CPU.zip SHA-256: $hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - uses: actions/upload-artifact@v7
