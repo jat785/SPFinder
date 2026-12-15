@@ -23,8 +23,8 @@ SPFinder 是一个在本机运行的图片推荐与筛选工具。给它一个�
 
 ### Windows x64
 
+- **[下载 Windows 免安装版](https://github.com/jat785/SPFinder/releases/latest)**：选择文件名以 `Windows-x64-CPU.zip` 结尾的压缩包，全部解压后双击 `SPFinder.exe`。保留旁边的 `_internal` 文件夹，无须另装 Python。
 - **源码运行**：安装 64 位 Python 3.12 或更高版本，下载并解压源码，双击 `start.cmd`。首次启动会安装依赖。
-- **免安装版**：如果 [Releases](https://github.com/jat785/SPFinder/releases) 中已有 `Windows-x64-CPU.zip` 发行包，全部解压后双击 `SPFinder.exe`。保留旁边的 `_internal` 文件夹，无须另装 Python。
 
 ### Linux
 

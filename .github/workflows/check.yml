@@ -38,12 +38,17 @@ jobs:
         run: |
           python -m venv .build-venv || exit /b 1
           call build.cmd || exit /b 1
-      - name: Show ZIP checksum
+      - name: Test extracted Windows ZIP and show checksum
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           $hash = (Get-FileHash dist/SPFinder-Windows-x64-CPU.zip -Algorithm SHA256).Hash
-          "SPFinder-Windows-x64-CPU.zip SHA-256: $hash" >> $env:GITHUB_STEP_SUMMARY
+          $out = Join-Path $env:RUNNER_TEMP 'SPFinder 解压测试'
+          Expand-Archive -LiteralPath dist/SPFinder-Windows-x64-CPU.zip -DestinationPath $out
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & .\.build-venv\Scripts\python.exe tests/smoke.py "$out\SPFinder\SPFinder.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "SPFinder-Windows-x64-CPU.zip SHA-256: $hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
         with:

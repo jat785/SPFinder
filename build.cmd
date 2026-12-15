@@ -13,11 +13,8 @@ if errorlevel 1 goto failed
 "%PY%" -m PyInstaller --clean --onedir --console --name SPFinder --add-data "web:web" --collect-all onnxruntime --collect-submodules uvicorn --collect-data cloudscraper --hidden-import cloudscraper.interpreters.native launcher.py
 if errorlevel 1 goto failed
 copy /y README-Windows.txt dist\SPFinder\ >nul || goto failed
-for %%F in (LICENSE THIRD_PARTY_NOTICES.txt) do (
-  if exist "%%F" (
-    copy /y "%%F" dist\SPFinder\ >nul || goto failed
-  )
-)
+copy /y LICENSE dist\SPFinder\ >nul || goto failed
+"%PY%" tools\windows_notices.py || goto failed
 "%PY%" tests\smoke.py dist\SPFinder\SPFinder.exe || goto failed
 "%PY%" -m zipfile -c "%ZIP%" dist\SPFinder || goto failed
 echo Ready: %ZIP%
