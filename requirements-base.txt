@@ -1,0 +1,6 @@
+fastapi==0.168.1
+uvicorn==0.57.0
+pillow==13.0.0
+numpy==2.5.5
+requests==2.34.2
+pixivpy3==3.7.5

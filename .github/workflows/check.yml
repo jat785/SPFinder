@@ -1,0 +1,52 @@
+name: Test and build SPFinder
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Linux CPU tests
+        if: runner.os == 'Linux'
+        run: |
+          SPF_RUNTIME=cpu ./setup.sh
+          .venv/bin/python tests/run.py
+          .venv/bin/python tests/smoke.py
+      - name: Windows CPU tests
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          python -m venv .venv || exit /b 1
+          call setup.cmd || exit /b 1
+          .venv\Scripts\python.exe tests\run.py || exit /b 1
+          .venv\Scripts\python.exe tests\smoke.py || exit /b 1
+      - name: Build and verify Windows ZIP
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
+        shell: cmd
+        run: |
+          python -m venv .build-venv || exit /b 1
+          call build.cmd || exit /b 1
+      - name: Show ZIP checksum
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash dist/SPFinder-Windows-x64-CPU.zip -Algorithm SHA256).Hash
+          "SPFinder-Windows-x64-CPU.zip SHA-256: $hash" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
+        with:
+          path: dist/SPFinder-Windows-x64-CPU.zip
+          archive: false
+          if-no-files-found: error
