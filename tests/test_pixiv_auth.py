@@ -87,8 +87,13 @@ class TestPixivAuth(unittest.TestCase):
         self.assertEqual(query["code_challenge"], [challenge])
         self.assertEqual(query["code_challenge_method"], ["S256"])
         self.assertEqual(query["client"], ["pixiv-android"])
-        self.assertEqual(pixiv_auth.TOKEN_URL, "https://oauth.secure.pixiv.net/auth/token")
-        self.assertEqual(pixiv_auth.CALLBACK_URI, "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback")
+        self.assertEqual(
+            pixiv_auth.TOKEN_URL, "https://oauth.secure.pixiv.net/auth/token"
+        )
+        self.assertEqual(
+            pixiv_auth.CALLBACK_URI,
+            "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback",
+        )
 
     def test_extract_code_accepts_forms_without_echoing_input(self):
         self.assertEqual(pixiv_auth.extract_code(CODE), CODE)
@@ -218,7 +223,10 @@ class TestPixivAuth(unittest.TestCase):
                 "private",
             ),
             (
-                response(200, {"error": "invalid_grant", "error_description": "private-detail"}),
+                response(
+                    200,
+                    {"error": "invalid_grant", "error_description": "private-detail"},
+                ),
                 "invalid_grant",
                 None,
                 "invalid_grant",
@@ -281,7 +289,9 @@ class TestPixivAuth(unittest.TestCase):
         reused = pixiv_auth.start()
         self.assertTrue(reused["reused"])
         self.assertEqual(reused["login_url"], started["login_url"])
-        session = self.mock_session(response(200, {"access_token": ACCESS, "refresh_token": REFRESH}))
+        session = self.mock_session(
+            response(200, {"access_token": ACCESS, "refresh_token": REFRESH})
+        )
         for bad in ("", "   ", "two words"):
             result = pixiv_auth.complete(bad)
             self.assertFalse(result["ok"])
@@ -389,7 +399,9 @@ class TestPixivAuth(unittest.TestCase):
             entered.set()
             release.wait(5)
 
-        with patch.object(pixiv_auth, "_exchange", side_effect=slow_exchange) as exchange:
+        with patch.object(
+            pixiv_auth, "_exchange", side_effect=slow_exchange
+        ) as exchange:
             thread = threading.Thread(target=pixiv_auth.complete, args=(CODE,))
             thread.start()
             self.assertTrue(entered.wait(5))

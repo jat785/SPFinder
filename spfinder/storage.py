@@ -26,6 +26,19 @@ INSTALL_DIR = (
     Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT
 )
 
+LOCAL = ROOT / ".local-v2"
+V2 = (
+    os.environ.get(
+        "SPF_V2",
+        "0"
+        if os.environ.get("SPF_DATA")
+        or getattr(sys, "frozen", False)
+        or not LOCAL.exists()
+        else "1",
+    )
+    == "1"
+)
+
 if os.environ.get("SPF_DATA"):
     MODE = "isolated"
     DATA = (ROOT / os.environ["SPF_DATA"]).resolve()
@@ -33,6 +46,11 @@ if os.environ.get("SPF_DATA"):
         raise RuntimeError("隔离测试数据必须放在项目子目录中")
     CONFIG = DATA / "config.json"
     MODELS, CACHE = DATA / "models", DATA / "cache"
+elif V2:
+    MODE = "personal"
+    DATA = LOCAL / "data"
+    CONFIG = DATA / "config.json"
+    MODELS, CACHE = LOCAL / "models", DATA / "cache"
 elif (INSTALL_DIR / "portable.flag").is_file() or os.name == "nt":
     if (INSTALL_DIR / "portable.flag").is_file():
         MODE = "portable"
@@ -205,6 +223,10 @@ def init():
         CREATE TABLE IF NOT EXISTS scans(path TEXT PRIMARY KEY, stamp TEXT);
         """)
 
+        if V2:
+            from .personal import schema
+
+            schema(c)
     _read_config.cache_clear()
     legacy = get("config")
     if legacy is not None:

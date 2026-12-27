@@ -1,0 +1,1 @@
+"""SPFinder application package."""

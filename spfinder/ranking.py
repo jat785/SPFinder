@@ -3,6 +3,7 @@ from datetime import date
 
 import numpy as np
 
+from . import personal, storage
 from .storage import db
 
 
@@ -107,40 +108,83 @@ def preference_scores(features, positive, negative, feedback):
     return apply_ratings(features, predict(features, positive, negative), feedback)
 
 
-def publish(cfg, day=None):
+def publish(cfg, day=None, *, stop=None):
     day = day or date.today().isoformat()
     with db() as c:
-        prior = c.execute("SELECT artist FROM pictures WHERE day=?", (day,)).fetchall()
-        want = cfg.count - len(prior)
-        if want <= 0:
-            return 0
-        general_rating = {"Danbooru": "g", "Pixiv": "0"}
-        preview = cfg.preview_dir
-        rows = [
-            r
-            for r in c.execute(
-                "SELECT id,site,rating,vector,thumb,artist FROM pictures WHERE status='pool' AND vector IS NOT NULL"
-            )
-            if (
-                r["site"] == "本地"
-                or (
-                    r["site"] in cfg.sites
-                    and (
-                        not cfg.general
-                        or r["rating"] == general_rating.get(r["site"], "s")
-                    )
+        if storage.V2:
+            c.execute("BEGIN IMMEDIATE")
+        return _publish(c, cfg, day, stop)
+
+
+def _publish(c, cfg, day, stop):
+    prior = c.execute("SELECT artist FROM pictures WHERE day=?", (day,)).fetchall()
+    want = cfg.count - len(prior)
+    if want <= 0:
+        return 0
+    general_rating = {"Danbooru": "g", "Pixiv": "0"}
+    preview = cfg.preview_dir
+    exclude = (
+        " AND NOT EXISTS(SELECT 1 FROM manual m WHERE m.fp=pictures.fp OR m.digest=pictures.digest)"
+        if storage.V2
+        else ""
+    )
+    rows = [
+        r
+        for r in c.execute(
+            "SELECT id,site,rating,vector,thumb,artist FROM pictures WHERE status='pool' AND vector IS NOT NULL"
+            + exclude
+        )
+        if (
+            r["site"] == "本地"
+            or (
+                r["site"] in cfg.sites
+                and (
+                    not cfg.general or r["rating"] == general_rating.get(r["site"], "s")
                 )
             )
-            and (preview / r["thumb"]).exists()
-        ]
-        if not rows:
-            return 0
-        positive, negative, feedback = learning_samples(c)
+        )
+        and (preview / r["thumb"]).exists()
+    ]
+    if not rows:
+        return 0
     features = vectors(rows)
-    scores = preference_scores(features, positive, negative, feedback)
-    top = np.argsort(-scores, kind="stable")
+    if storage.V2:
+        data = personal.samples(c)
+        has_samples = bool(data)
+        mark_uncertain = True
+        clues = personal.cues(c, data)
+        scores = personal.predict(c, rows, features, data=data, clues=clues)
+    else:
+        positive, negative, feedback = learning_samples(c)
+        scores = preference_scores(features, positive, negative, feedback)
+        has_samples = bool(positive or negative or feedback)
+        mark_uncertain = bool(negative)
+    if storage.V2 and clues and stop is not None:
+        from .learning import refine
+
+        # Never hold a write transaction during inference. If inputs changed,
+        # rank once from the latest snapshot without stale visual adjustments.
+        signature = personal.epoch(c)
+        c.commit()
+        scores = refine(rows, scores, clues, preview, stop)
+        if stop.is_set():
+            return 0
+        c.execute("BEGIN IMMEDIATE")
+        if signature != personal.epoch(c):
+            return _publish(c, cfg, day, None)
+    picks = select(
+        rows, features, scores, day, prior, want, has_samples, mark_uncertain
+    )
+    c.executemany(
+        "UPDATE pictures SET status='pending', day=?, reason=?, score=? WHERE id=? AND status='pool'",
+        picks,
+    )
+    return len(picks)
+
+
+def select(rows, features, scores, day, prior, want, has_samples, mark_uncertain):
+    """Apply quotas, artist limits and visual deduplication to scored candidates."""
     explore = np.random.default_rng().permutation(len(rows))
-    uncertain = np.argsort(abs(scores - np.median(scores)))
     picks = []
     seen = set()
     artists = Counter(r[0] for r in prior if r[0])
@@ -161,15 +205,16 @@ def publish(cfg, day=None):
                 break
             n -= 1
 
-    if positive or negative or feedback:
-        choose(top, want - round(0.2 * want) - round(0.1 * want), "视觉匹配")
+    if has_samples:
+        top = np.argsort(-scores, kind="stable")
+        uncertain = np.argsort(abs(scores - np.median(scores)))
+        choose(
+            top,
+            want - round(0.2 * want) - round(0.1 * want),
+            "偏好匹配" if storage.V2 else "视觉匹配",
+        )
         choose(explore, round(0.2 * want), "探索")
-        choose(uncertain, want - len(picks), "待判断" if negative else "探索")
+        choose(uncertain, want - len(picks), "待判断" if mark_uncertain else "探索")
     else:
         choose(explore, want, "探索")
-    with db() as c:
-        c.executemany(
-            "UPDATE pictures SET status='pending', day=?, reason=?, score=? WHERE id=? AND status='pool'",
-            picks,
-        )
-    return len(picks)
+    return picks

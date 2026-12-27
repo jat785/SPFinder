@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import requests
 from fastapi import HTTPException
@@ -50,6 +50,48 @@ class TestConnections(unittest.TestCase):
             self.assertEqual(session.get.call_args.kwargs["proxies"], {})
             response.iter_content.assert_not_called()
             save.assert_not_called()
+
+    def test_pixiv_login_success_does_not_hide_image_timeout(self):
+        proxy = "http://proxy.invalid:8888"
+        login = MagicMock()
+        login.__enter__.return_value.status_code = 200
+        with patch(
+            "requests.Session.get",
+            side_effect=[login, requests.ReadTimeout("private-detail")],
+        ) as get:
+            result = connections.probe(
+                connections.Probe(target="Pixiv", network="proxy", proxy_url=proxy)
+            )
+        self.assertFalse(result["ok"])
+        self.assertIn("登录页：HTTP 200", result["message"])
+        self.assertIn("i.pximg.net", result["message"])
+        self.assertIn("超时", result["message"])
+        self.assertIn("分流", result["message"])
+        self.assertNotIn("private-detail", result["message"])
+        first, second = get.call_args_list
+        self.assertEqual(first.args[0], "https://accounts.pixiv.net/login")
+        self.assertEqual(second.args[0], "https://i.pximg.net/")
+        self.assertEqual(second.kwargs["headers"]["Referer"], "https://www.pixiv.net/")
+        self.assertFalse(second.kwargs["allow_redirects"])
+        for call in (first, second):
+            self.assertEqual(call.kwargs["proxies"], sources.proxies(proxy))
+            self.assertNotIn("Authorization", call.kwargs["headers"])
+            self.assertTrue(call.kwargs["stream"])
+
+    def test_pixiv_checks_images_even_when_login_page_fails(self):
+        image = MagicMock()
+        image.__enter__.return_value.status_code = 200
+        with patch(
+            "requests.Session.get", side_effect=[requests.Timeout(), image]
+        ) as get:
+            result = connections.probe(
+                connections.Probe(target="Pixiv", network="direct")
+            )
+        self.assertFalse(result["ok"])
+        self.assertIn("超时", result["message"])
+        self.assertIn("i.pximg.net：HTTP 200", result["message"])
+        self.assertEqual(get.call_args.kwargs["proxies"], {})
+        self.assertNotIn("分流", result["message"])
 
     def test_http_and_transport_errors(self):
         body = connections.Probe(target="Konachan", network="direct")

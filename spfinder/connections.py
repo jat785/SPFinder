@@ -49,16 +49,34 @@ def probe(body: Probe):
     except ValueError as exc:
         return {"ok": False, "message": str(exc)}
     target = body.target
-    headers = dict(sources.HEADERS)
+    if target == "Pixiv":
+        login = _probe_url("https://accounts.pixiv.net/login", target, proxy)
+        images = _probe_url(
+            "https://i.pximg.net/",
+            target,
+            proxy,
+            headers={"Referer": "https://www.pixiv.net/"},
+            redirects=False,
+        )
+        message = (
+            f"登录页：{login['message']}；图片站 i.pximg.net：{images['message']}"
+            "（未验证授权）"
+        )
+        if not images["ok"] and proxy:
+            message += "。请检查图片域名的代理分流和节点。"
+        return {"ok": login["ok"] and images["ok"], "message": message}
+    headers = {}
     if target == "network":
         url = "https://huggingface.co/"
     elif target == "model":
         url = assets.URL
         headers["Range"] = "bytes=0-0"
-    elif target == "Pixiv":
-        url = "https://accounts.pixiv.net/login"
     else:
         url = sources.listing_url(target) + "?limit=1"
+    return _probe_url(url, target, proxy, headers=headers)
+
+
+def _probe_url(url, target, proxy, *, headers=None, redirects=True):
     try:
         with requests.Session() as session:
             session.trust_env = False
@@ -66,10 +84,10 @@ def probe(body: Probe):
             with session.get(
                 url,
                 proxies=sources.proxies(proxy),
-                headers=headers,
+                headers={**sources.HEADERS, **(headers or {})},
                 stream=True,
                 timeout=(5, 8),
-                allow_redirects=True,
+                allow_redirects=redirects,
             ) as response:
                 code = response.status_code
                 ok = 200 <= code < 300
@@ -90,8 +108,6 @@ def probe(body: Probe):
                         False,
                         f"HTTP {code} · 未返回图片列表接口的 JSON，可能需要网页验证",
                     )
-                elif ok and target == "Pixiv":
-                    message += "（仅登录页，未验证授权）"
                 return {"ok": ok, "message": message}
     except requests.RequestException as exc:
         return {"ok": False, "message": sources.network_error(exc)}

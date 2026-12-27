@@ -5,7 +5,6 @@ import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Literal
 from urllib.parse import urlparse
 
 import requests
@@ -15,9 +14,21 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assets, connections, pixiv_auth, sources, storage
+from . import (
+    assets,
+    connections,
+    learning,
+    personal,
+    pixai,
+    pixiv_auth,
+    qwen,
+    reviews,
+    sources,
+    storage,
+)
 from .insights import summarize
 from .ranking import learning_samples, publish
+from .reviews import Action, RatingEdit
 from .sources import collect, export, rebuild_preview
 from .storage import ROOT, Config, config, db, get, init, put
 from .vision import create_session, embed, encode, read_pixels
@@ -91,9 +102,14 @@ def run(cfg, automatic):
             put("failed_sites", failed_sites)
             put("notes", notes)
             put("awaiting_encoder", settings)
-        encode(cfg, report)
+        if storage.V2:
+            pixai.encode(cfg, report, stop=stop)
+            if stop.is_set():
+                return
+        else:
+            encode(cfg, report)
         put("awaiting_encoder", None)
-        n = publish(cfg)
+        n = publish(cfg, stop=stop) if storage.V2 else publish(cfg)
         remaining = storage.awaiting_count()
         failed = get("failed_sites", [])
         if failed and not n:
@@ -117,10 +133,16 @@ def run(cfg, automatic):
         lock.release()
 
 
+def model_ready(cfg):
+    if storage.V2:
+        return pixai.installed()
+    return assets.installed(cfg.model_file)
+
+
 def start(cfg, automatic=False):
     if not lock.acquire(blocking=False):
         return False
-    if cfg != config() or not assets.installed(cfg.model_file):
+    if cfg != config() or not model_ready(cfg):
         lock.release()
         return False
     threading.Thread(target=run, args=(cfg, automatic), daemon=False).start()
@@ -193,12 +215,16 @@ def export_next():
                     row["id"],
                 ),
             )
+            if not error:
+                learning.activate(c, row["id"])
         elif exported:
             # Undo raced with an already-started write. Remember the file,
             # never remove it or overwrite a newer decision or rating.
             c.execute(
                 "UPDATE pictures SET exported=? WHERE id=?", (exported, row["id"])
             )
+    if active and not error:
+        learning.changed()
     return True
 
 
@@ -220,6 +246,9 @@ async def lifespan(app):
     stop.clear()
     timer = threading.Thread(target=schedule, daemon=True)
     worker = threading.Thread(target=export_worker, daemon=True)
+    if storage.V2:
+        learner = threading.Thread(target=learning.worker, args=(stop,), daemon=True)
+        learner.start()
     timer.start()
     worker.start()
     try:
@@ -227,6 +256,10 @@ async def lifespan(app):
     finally:
         stop.set()
         export_ready.set()
+        if storage.V2:
+            learning.wake.set()
+            qwen.shutdown()
+            learner.join(timeout=25)
         timer.join()
         worker.join(timeout=5)
 
@@ -253,10 +286,11 @@ async def local(request: Request, call_next):
 @app.get("/api/state")
 def state():
     with db() as c:
+        model_state = learning.summary(c) if storage.V2 else None
         counts = {}
         total = errors = 0
         for status, n, encoded, failed in c.execute(
-            "SELECT status,count(*),count(vector),count(error) FROM pictures GROUP BY status"
+            "SELECT status,count(*),sum(vector IS NOT NULL),sum(error IS NOT NULL) FROM pictures GROUP BY status"
         ):
             counts[status] = n
             total += encoded
@@ -279,7 +313,8 @@ def state():
         "days": days,
         "errors": errors,
         "encoded": total,
-        "model": assets.installed(cfg.model_file),
+        "model": model_ready(cfg),
+        "personal": model_state,
         "download": {**download_state, "total": assets.SIZE},
         "storage": {
             "mode": storage.MODE,
@@ -306,11 +341,32 @@ def profile():
             DECIDED,
         ).fetchall()
         tags = storage.kept_tags(c)
-        samples = learning_samples(c)
-        candidates = c.execute(
-            "SELECT vector,tags FROM pictures WHERE status='pool' AND vector IS NOT NULL "
-            "AND tags!='' ORDER BY id DESC LIMIT 256"
-        ).fetchall()
+        if storage.V2:
+            candidates = []
+            data = personal.samples(c)
+            samples = (
+                [
+                    r
+                    for r in data
+                    if r["status"] in ("seed", "kept")
+                    or r["status"] == "manual"
+                    and r["stars"] >= 4
+                ],
+                [
+                    r
+                    for r in data
+                    if r["status"] == "rejected"
+                    or r["status"] == "manual"
+                    and r["stars"] <= 2
+                ],
+                [r for r in data if r["status"] == "feedback"],
+            )
+        else:
+            samples = learning_samples(c)
+            candidates = c.execute(
+                "SELECT vector,tags FROM pictures WHERE status='pool' AND vector IS NOT NULL "
+                "AND tags!='' ORDER BY id DESC LIMIT 256"
+            ).fetchall()
     insights, evidence = summarize(*samples, candidates)
     return {
         "insights": insights,
@@ -406,6 +462,16 @@ def configure(cfg: Config, download: bool = False):
         raise HTTPException(409, "任务进行中，请稍后再修改设置")
     started = False
     try:
+        if storage.V2:
+            if download:
+                raise ValueError("本地版使用已安装的 PixAI")
+            cfg.model_dir = str(storage.MODELS)
+            oldcache = storage.xdg("XDG_CACHE_HOME", ".cache").resolve()
+            cache = Path(cfg.cache_dir).resolve()
+            if cache.is_relative_to(oldcache) or not cache.is_relative_to(
+                storage.DATA.resolve()
+            ):
+                raise ValueError("新版缓存必须保存在独立的新版数据目录中")
         with review_lock:
             if "Pixiv" in cfg.sites:
                 status = connections.pixiv_status()
@@ -415,7 +481,7 @@ def configure(cfg: Config, download: bool = False):
                     )
             assets.apply_config(cfg)
         download_state.update(active=False, received=0, error="")
-        if download and not assets.installed(cfg.model_file):
+        if download and not model_ready(cfg):
             download_state["active"] = True
             threading.Thread(target=download_model, args=(cfg,), daemon=False).start()
             started = True
@@ -431,8 +497,13 @@ def configure(cfg: Config, download: bool = False):
 @app.post("/api/run")
 def manual():
     cfg = config()
-    if not assets.installed(cfg.model_file):
-        raise HTTPException(409, "请先在设置中选择模型目录并下载或导入模型")
+    if not model_ready(cfg):
+        raise HTTPException(
+            409,
+            "请检查 PixAI 模型和运行环境"
+            if storage.V2
+            else "请先在设置中选择模型目录并下载或导入模型",
+        )
     if not start(cfg):
         raise HTTPException(409, "已有任务运行中，请稍后再试")
     return {"ok": True}
@@ -459,9 +530,26 @@ def items(day: str = "", status: str = "pending", offset: int = 0):
             + " ORDER BY day DESC,score DESC,id LIMIT 300 OFFSET ?",
             args + [offset],
         ).fetchall()
+        comments = {}
+        if storage.V2 and rows:
+            keys = [r["id"] for r in rows]
+            placeholders = ",".join("?" for _ in keys)
+            comments = {
+                r["item"]: r
+                for r in c.execute(
+                    f"SELECT item,note,state FROM opinion WHERE item IN ({placeholders})",
+                    keys,
+                )
+            }
     preview = config().preview_dir
     return [
-        dict(r, available=preview_path(r["thumb"], preview).is_file()) for r in rows
+        dict(
+            r,
+            available=preview_path(r["thumb"], preview).is_file(),
+            note=comments[r["id"]]["note"] if r["id"] in comments else "",
+            analysis=comments[r["id"]]["state"] if r["id"] in comments else None,
+        )
+        for r in rows
     ]
 
 
@@ -477,14 +565,6 @@ def image(item: int):
     return FileResponse(path)
 
 
-class Action(BaseModel):
-    ids: list[int] = Field(min_length=1, max_length=300)
-    action: Literal[
-        "kept", "rejected", "feedback", "deleted", "skipped", "undo", "rate", "retry"
-    ]
-    stars: int = Field(0, ge=0, le=5)
-
-
 def undo_review(row, session):
     path = preview_path(row["thumb"])
     created = False
@@ -495,7 +575,7 @@ def undo_review(row, session):
                 created = True
                 image.save(f, format="JPEG", quality=89)
         vector = row["vector"]
-        if vector is None:
+        if vector is None and not storage.V2:
             # Deleted items have no features. Rebuild only on explicit undo.
             if session is None:
                 session = create_session("cpu")
@@ -505,6 +585,9 @@ def undo_review(row, session):
                 "UPDATE pictures SET status='pending',error=NULL,modified=0,vector=? WHERE id=?",
                 (vector, row["id"]),
             )
+            if storage.V2:
+                learning.cancel(c, row["id"])
+                c.execute("DELETE FROM missing_picture WHERE item=?", (row["id"],))
         return session
     except Exception:
         if created:
@@ -512,111 +595,62 @@ def undo_review(row, session):
         raise
 
 
-def queue_exports(action):
-    # Snapshot the destination at click time, not when a queued item starts.
-    settings = config().model_dump_json()
-    accepted = []
-    with db() as c:
-        for item in dict.fromkeys(action.ids):
-            changed = c.execute(
-                "UPDATE pictures SET status='exporting',error=NULL WHERE id=? "
-                "AND status='pending' AND day IS NOT NULL AND (? OR error IS NOT NULL)",
-                (item, action.action == "kept"),
-            ).rowcount
-            if changed:
-                c.execute(
-                    "INSERT INTO export_queue(picture,settings) VALUES(?,?)",
-                    (item, settings),
-                )
-                accepted.append(item)
-    export_ready.set()
-    return {"errors": [], "queued": accepted}
-
-
-class RatingEdit(BaseModel):
-    status: Literal["kept", "rejected", "feedback"]
-    previous: int = Field(ge=0, le=5, strict=True)
-    stars: int = Field(ge=1, le=5, strict=True)
-    modified: float
-
-
 @app.post("/api/items/{item}/rating")
 def rerate(item: int, edit: RatingEdit):
-    # Do not refresh the undo deadline or change the original decision/export.
     with review_lock, db() as c:
-        changed = c.execute(
-            "UPDATE pictures SET stars=? WHERE id=? AND day IS NOT NULL AND vector IS NOT NULL "
-            "AND status=? AND stars=? AND modified=?",
-            (edit.stars, item, edit.status, edit.previous, edit.modified),
-        ).rowcount
-        if not changed:
-            raise HTTPException(409, "记录已变化或没有可学习的特征，请刷新后再试")
+        reviews.rerate(c, item, edit)
+    learning.changed()
     return {"stars": edit.stars}
 
 
 @app.post("/api/review")
 def review(action: Action):
+    with review_lock:
+        if action.action == "undo":
+            return undo_batch(action.ids)
+        if action.action in ("kept", "retry"):
+            with db() as c:
+                accepted = reviews.queue_exports(c, action)
+            export_ready.set()
+            return {"errors": [], "queued": accepted}
+        with db() as c:
+            reviews.decide(c, action)
+        if action.action != "rate":
+            learning.changed()
+        return {"errors": []}
+
+
+def undo_batch(ids):
     errors = []
     session = None
-    with review_lock:
-        if action.action in ("kept", "retry"):
-            return queue_exports(action)
-        if action.action != "undo":
-            with db() as c:
-                placeholders = ",".join("?" for _ in action.ids)
-                pending = (
-                    f"id IN ({placeholders}) AND day IS NOT NULL AND status='pending'"
-                )
-                if action.action == "rate":
-                    changed = c.execute(
-                        f"UPDATE pictures SET stars=? WHERE {pending}",
-                        (action.stars, *action.ids),
-                    ).rowcount
-                    if changed != len(set(action.ids)):
-                        # Roll back the entire batch if even one decision was locked.
-                        raise HTTPException(409, "只能给待筛作品评分，请先撤销决定")
-                    return {"errors": []}
-                if action.action == "feedback":
-                    missing = c.execute(
-                        f"SELECT count(*) FROM pictures WHERE {pending} AND stars=0",
-                        action.ids,
-                    ).fetchone()[0]
-                    if missing:
-                        raise HTTPException(
-                            409, f"还有 {missing} 张未评分，请先打星。本次未提交。"
-                        )
-                clear = (
-                    ",stars=0,vector=NULL"
-                    if action.action in ("deleted", "skipped")
-                    else ""
-                )
+    for item in dict.fromkeys(ids):
+        with db() as c:
+            row = c.execute(
+                "SELECT * FROM pictures WHERE id=? AND day IS NOT NULL", (item,)
+            ).fetchone()
+            if not row:
+                continue
+            if row["status"] == "exporting":
+                c.execute("DELETE FROM export_queue WHERE picture=?", (item,))
                 c.execute(
-                    f"UPDATE pictures SET status=?,modified=?,error=NULL{clear} WHERE {pending}",
-                    (action.action, time.time(), *action.ids),
+                    "UPDATE pictures SET status='pending',modified=0 WHERE id=?",
+                    (item,),
                 )
-            return {"errors": []}
-        for item in dict.fromkeys(action.ids):
-            with db() as c:
-                row = c.execute(
-                    "SELECT * FROM pictures WHERE id=? AND day IS NOT NULL", (item,)
-                ).fetchone()
-                if not row:
-                    continue
-                if row["status"] == "exporting":
-                    c.execute("DELETE FROM export_queue WHERE picture=?", (item,))
-                    c.execute(
-                        "UPDATE pictures SET status='pending',modified=0 WHERE id=?",
-                        (item,),
-                    )
-                    continue
-                if row["status"] not in DECIDED:
-                    continue
-            try:
-                session = undo_review(row, session)
-            except Exception:
-                logger.exception("撤销作品 #%s 失败", item)
-                errors.append(f"作品 #{item} 无法恢复预览或特征，已保留原决定")
+                continue
+            if row["status"] not in DECIDED:
+                continue
+        try:
+            session = undo_review(row, session)
+        except Exception:
+            logger.exception("撤销作品 #%s 失败", item)
+            errors.append(f"作品 #{item} 无法恢复预览或特征，已保留原决定")
+    learning.changed()
     return {"errors": errors}
 
+
+if storage.V2:
+    from .training import router
+
+    app.include_router(router)
 
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import requests
 
 from spfinder import app, pixiv_auth, ranking, sources
 from spfinder import storage as s
@@ -299,6 +300,38 @@ class TestCore(IsolatedCore):
         self.assertEqual(
             fake.auth_args, {"refresh_token": "initial-token-value-test-only"}
         )
+
+    def test_pixiv_preview_timeout_identifies_image_route_not_auth(self):
+        for proxy in (TEST_PROXY, None):
+            cfg = s.Config(
+                network="proxy" if proxy else "direct",
+                proxy_url=proxy or "",
+                sites=["Pixiv"],
+                budget=1,
+            )
+            item = {
+                "src": "Pixiv:test",
+                "md5": None,
+                "preview": "https://i.pximg.net/private.jpg",
+                "fallback": "https://i.pximg.net/small.jpg",
+            }
+            with (
+                patch.object(sources, "listings", return_value=[item]),
+                patch.object(
+                    sources, "fetch", side_effect=requests.ReadTimeout("private")
+                ) as fetch,
+                patch.object(sources.time, "sleep"),
+            ):
+                notes, failed = sources.collect(cfg, lambda msg: None)
+            self.assertEqual(failed, ["Pixiv"])
+            self.assertEqual(fetch.call_count, 2)
+            self.assertTrue(
+                all(c.kwargs["proxy"] == proxy for c in fetch.call_args_list)
+            )
+            message = next(line for line in notes if "预览失败" in line)
+            self.assertIn("pximg.net", message)
+            self.assertIn("分流" if proxy else "直连", message)
+            self.assertNotIn("private", message)
 
     def test_pixiv_original_host_allowlist(self):
         from spfinder.sources import fetch

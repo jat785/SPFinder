@@ -10,7 +10,8 @@ from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 
 url = "http://127.0.0.1:" + os.getenv("SPF_PORT", "8766")
-base = Path(tempfile.mkdtemp(dir=Path.cwd() / ".tmp"))
+scratch = tempfile.TemporaryDirectory(dir=Path.cwd() / ".tmp")
+base = Path(scratch.name)
 seed = base / "favorites"
 source = base / "candidates"
 output = base / "output"
@@ -622,3 +623,5 @@ with sync_playwright() as playwright:
     assert not errors, errors
     print("Browser import, stars, export, undo, multi-select, profile and history OK")
     browser.close()
+
+scratch.cleanup()

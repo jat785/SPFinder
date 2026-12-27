@@ -13,6 +13,8 @@
 
 ## 测试
 
+个人版与基础版共用单元测试和启动测试。安装 Playwright 和 Chromium 后可运行 `.venv/bin/python tests/personal_browser.py`。脚本在隔离库中生成测试图，模拟 PixAI 和千问输出，覆盖预览草稿、提交、纠错、批量评分、编辑与移除。模型生命周期测试使用可控计时器，不需要显卡或千问服务。个人版运行环境和模型另见[安装说明](personal.md)。
+
 在仓库根目录安装依赖后运行：
 
 ```bash

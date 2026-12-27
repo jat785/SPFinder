@@ -13,7 +13,12 @@
   applyTheme();
   systemTheme.addEventListener('change', applyTheme);
 </script>
-<link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><script defer src="/settings.js"></script></head>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/personal.js"></script>
+<script defer src="/training.js"></script>
+<script defer src="/app.js"></script>
+<script defer src="/gallery.js"></script>
+<script defer src="/settings.js"></script></head>
 <body>
 <div id="loader" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="loadText">正在加载</span></div>
 <header><div class="wrap bar">
@@ -32,7 +37,7 @@
     </g>
   </svg>SPFinder
 </strong>
-<nav id="nav"><button class="active" data-tab="pending">每日发现</button><button data-tab="all">筛选记录</button><button data-tab="profile">偏好分析</button></nav>
+<nav id="nav"><button class="active" data-tab="pending">每日发现</button><button data-tab="all">筛选记录</button><button data-tab="profile">偏好分析</button><button data-tab="training" id="trainingTab" hidden>训练集</button></nav>
 <div class="tools">
   <div id="theme" role="radiogroup" aria-label="外观主题">
     <label title="跟随系统"><input type="radio" name="theme" value="system" aria-label="跟随系统"><span><i>跟随</i>系统</span></label>
@@ -41,12 +46,24 @@
   </div>
   <button id="settings" class="line">⚙　设置</button>
 </div>
-</div></header><main class="wrap"><div class="heading"><div><div id="today" class="eyebrow"></div><h1 id="heading">每日发现</h1></div><button id="run" class="primary">✦　生成推荐</button></div>
+</div></header><main class="wrap"><div class="heading"><div><div id="today" class="eyebrow"></div><h1 id="heading">每日发现</h1></div><div class="headActions"><button id="addTraining" class="line" hidden>＋ 添加训练图片</button><button id="run" class="primary">✦　生成推荐</button></div></div>
 <details id="task"><summary id="progress"></summary><div id="notes"></div></details>
 <div id="filters" hidden><select id="date" aria-label="推荐日期"><option value="">全部日期</option></select><select id="filter" hidden aria-label="筛选状态"><option value="all">全部记录</option><option value="exporting">后台导出中</option><option value="kept">已保留</option><option value="rejected">不喜欢</option><option value="feedback">纯养料</option><option value="deleted">已删除</option><option value="error">导出失败</option></select><span id="summary"></span><button id="selectAll" disabled class="quiet">全选本页</button></div>
 <section id="gallery"></section><section id="empty" hidden><svg class="scene" viewBox="0 0 310 180" fill="none" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#655dbb"/><stop offset="1" stop-color="#f7b99e"/></linearGradient><clipPath id="card"><rect x="79" y="16" width="152" height="142" rx="9"/></clipPath></defs>
 <rect x="58" y="27" rx="12" width="148" height="132" transform="rotate(-13 132 93)" fill="#302c49" stroke="#5a5277"/><rect x="105" y="27" rx="12" width="148" height="132" transform="rotate(13 179 93)" fill="#383154" stroke="#695e8e"/><g clip-path="url(#card)"><rect x="79" y="16" width="152" height="142" fill="url(#sky)"/><circle cx="182" cy="72" r="22" fill="#ffdfbc"/><path d="M60 126L108 73 130 97 144 85 178 118 211 91 245 117V170H60" fill="#66578b"/><path d="M69 114L120 120 208 105 241 89V166H60" fill="#3d3968"/><path d="M69 129Q120 115 170 136T239 129V166H69" fill="#242841"/><path d="M112 42v12m-6-6h12m91-15v8m-4-4h8" stroke="#fff"/><path d="M93 126L101 104 109 126M111 126L121 93 131 126" fill="#252641"/></g><path d="M258 23Q260 38 274 40Q260 42 258 57Q256 42 242 40Q256 38 258 23" fill="#d9ffad"/></svg><h2 id="emptyTitle"></h2><p id="hint"></p><button class="primary" id="begin">配置收藏与来源</button></section>
+<section id="training" hidden>
+  <div class="trainIntro"><div><h2>手动添加的图片</h2><p id="trainSummary"></p></div><button id="retryLearning" hidden>重试学习</button></div>
+  <div id="trainGrid"></div>
+  <button id="moreTraining" hidden>加载更多</button>
+</section>
 <section id="profile" hidden>
+  <section id="personalStats" class="insights" hidden>
+    <h2>个人审美模型</h2>
+    <p id="fitSummary"></p><small id="fitDetail"></small>
+    <div class="modelMeter" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div id="fitCaption"></div>
+  </section>
+  <section id="memory" hidden><h2>AI 偏好备注</h2><p id="queueState"></p><div id="memoryRows"></div></section>
   <div id="stats"></div>
   <section class="insights">
     <h2>学习进度</h2>
@@ -58,7 +75,7 @@
     <ul>
       <li id="rankingMode"></li>
       <li><b>保留</b>和初始收藏都算喜欢。保留在导出成功后参与学习，即使没有打星也算喜欢。相似度相同时，5 星比 4 星影响更大。</li>
-      <li><b>不喜欢</b>提供负面样本。<b>纯养料</b>只按星级调整相似作品的排序：1–2 星减少推荐，3 星拉向中性，4–5 星增加推荐。</li>
+      <li id="feedbackRule"><b>不喜欢</b>提供负面样本。<b>纯养料</b>只按星级调整相似作品的排序：1–2 星减少推荐，3 星拉向中性，4–5 星增加推荐。</li>
       <li><b>删除</b>不参与学习。仅打星但仍在待筛的作品也不参与。</li>
       <li><b>保留率</b> = 已保留 ÷ 已完成筛选。纯养料、不喜欢和删除均计入已筛选；待筛、导出中和导出失败不计入。</li>
     </ul>
@@ -67,18 +84,49 @@
   <section><h3>按来源统计</h3><ul id="siteStats"></ul></section>
 </section><footer hidden><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></footer></main>
 <div id="batch" hidden></div><div role="status" id="toast" hidden></div>
-<dialog id="viewer"><div class="viewerbar"><span id="caption"></span><button id="closeView">关闭　×</button></div><img id="large" alt="放大预览"><div id="viewActions"></div><div id="viewerHint" role="status" hidden></div><small id="shortcuts">← → 切换　K 保留　D 不喜欢　S 纯养料　Delete 删除　1–5 评分　Esc 关闭</small></dialog>
+<dialog id="viewer"><div class="viewerbar"><span id="caption"></span><button id="closeView">关闭　×</button></div><div class="viewerLayout"><img id="large" alt="放大预览"><aside id="notePanel" hidden>
+  <div class="noteTitle"><label for="preferenceNote">给 AI 的偏好备注</label><span id="noteStatus" role="status">选填</span></div>
+  <textarea id="preferenceNote" maxlength="2000" rows="5" placeholder="喜欢眼睛里的细碎高光和头发的逆光，但背景太乱。发色无所谓。"></textarea>
+  <p id="noteGuide">切图保留草稿。保留、纯养料、不喜欢都会结合图片学习，删除会清空备注。</p>
+  <div class="switchImage"><button id="viewPrev" aria-label="上一张">← 上一张</button><button id="viewNext" aria-label="下一张">下一张 →</button></div>
+</aside></div><div id="viewActions"></div><div id="viewerHint" role="status" hidden></div><small id="shortcuts">← → 切换　K 保留　D 不喜欢　S 纯养料　Delete 删除　1–5 评分　Esc 关闭</small></dialog>
+<input id="trainInput" type="file" multiple accept="image/png,image/jpeg,image/webp,image/avif,image/bmp" hidden>
+<dialog id="trainer" aria-labelledby="trainTitle">
+  <div class="viewerbar"><h2 id="trainTitle">添加训练图片</h2><button id="closeTrainer">关闭　×</button></div>
+  <div class="trainerBody">
+    <div id="trainCanvas"><img id="trainImage" alt="训练图片预览"></div>
+    <div class="trainSide">
+      <div class="trainPosition"><span id="trainPosition"></span><span id="trainCount"></span></div>
+      <strong id="trainName"></strong>
+      <label id="ratingLabel">喜好评分</label><div id="trainStars" class="stars" role="group" aria-labelledby="ratingLabel"></div>
+      <label for="trainNote">给 AI 的偏好备注 <span>选填</span></label>
+      <textarea id="trainNote" rows="5" maxlength="2000" placeholder="哪些细节让你特别喜欢？有没有不想一起学到的地方？"></textarea>
+      <p>确认后在本机保存训练预览和评分，不移动原图。重复添加会更新同一条训练记录。</p>
+      <div class="switchImage" id="trainArrows"><button id="trainBack">← 上一张</button><button id="trainNext">下一张 →</button></div>
+    </div>
+  </div>
+  <div class="trainingActions"><span id="trainMessage" role="status"></span><button id="removeTraining" class="rejected" hidden>移出训练集</button><button id="skipTraining">移除本张</button><button id="submitTraining" class="primary">确认添加</button></div>
+</dialog>
+<dialog id="correctNote" aria-labelledby="correctTitle">
+  <div class="viewerbar"><h2 id="correctTitle">修改偏好备注</h2><button id="cancelCorrection">关闭　×</button></div>
+  <div class="correctionBody">
+    <label for="correctText" id="correctLabel"></label>
+    <textarea id="correctText" rows="5" maxlength="2000"></textarea>
+    <p>保存后 AI 会重新看图分析。清空再保存，可移除这条备注和分析结果。原有决定、评分和导出文件保持不变。</p>
+  </div>
+  <div class="trainingActions"><span id="correctionMessage" role="status"></span><button class="primary" id="saveCorrection">保存修改</button></div>
+</dialog>
 <dialog id="prefs"><form id="options"><div class="viewerbar"><h2>采集与推荐设置</h2><button type="button" id="closePrefs">关闭　×</button></div><div class="fields">
 <h3>模型与存储 <span id="mode"></span></h3>
 <div class="modelBox">
-<strong>SigLIP 2 · 视觉模型</strong><span id="modelStatus" role="status"></span>
+<strong id="modelName">SigLIP 2 · 视觉模型</strong><span id="modelStatus" role="status"></span>
 <progress id="modelProgress" aria-label="模型下载进度" hidden></progress>
 <p id="modelHelp"></p>
 <div class="probe"><button type="button" data-test="model">测试模型下载连接</button><span role="status"></span></div>
 </div>
 <label>模型目录<input name="model_dir" required spellcheck="false"></label>
 <label>缓存目录<input name="cache_dir" required spellcheck="false"></label>
-<p>填写独立的绝对路径。更换目录后会复制已验证的模型、迁移已有预览，原模型文件不删除。</p>
+<p id="storageHelp">填写独立的绝对路径。更换目录后会复制已验证的模型、迁移已有预览，原模型文件不删除。</p>
 <details id="locations"><summary>设置与学习数据位置</summary><p id="paths"></p></details>
 <h3>网络连接</h3>
 <label>联网方式<select name="network"><option value="proxy">使用代理</option><option value="direct">直连</option></select></label>
@@ -87,7 +135,7 @@
 <div class="probe"><button type="button" data-test="network">测试连接</button><small>Hugging Face 首页</small><span role="status"></span></div>
 <h3>文件夹</h3><label>已有收藏 · 只读，每行一个绝对路径<textarea name="favorites" rows="3" placeholder="粘贴文件夹的完整路径，每行一个"></textarea></label><label>本地候选 · 可选，只读<input name="incoming" placeholder="可在关闭全部图站后离线使用"></label><label>保留原图的导出目录<input name="output" required></label>
 <h3>采集来源</h3><div id="sites"></div>
-<p>连接测试使用上方尚未保存的联网方式。Pixiv 只测试登录页能否打开，不验证账号权限。</p><label class="check"><input type="checkbox" name="general">仅采集站点标为一般级的作品</label>
+<p>连接测试使用上方尚未保存的联网方式。Pixiv 分别测试登录页和图片站的连通性，不验证账号权限。</p><label class="check"><input type="checkbox" name="general">仅采集站点标为一般级的作品</label>
 <div class="pair"><label>每日推荐数<input type="number" name="count" min="1" max="300" required></label><label>每轮联网尝试上限<input type="number" name="budget" min="1" max="20000" required></label></div>
 <h3>图片分析与定时任务</h3>
 <div class="pair"><label>视觉计算方式<select name="device"><option value="cpu">CPU</option><option value="cuda">GPU</option></select></label>
@@ -96,7 +144,7 @@
 <p id="deviceHint" hidden>GPU 需要 GPU 版推理组件、支持 CUDA 的显卡和足够的可用显存。CPU 发行包请选择 CPU。</p>
 <label class="check"><input type="checkbox" name="daily">每日自动生成推荐（默认关闭）</label>
 <label id="timeLabel" hidden>每天开始时间（本机时间，需保持后端运行）<input type="time" name="at" required></label>
-<h3>缓存与撤销</h3><label>预览缓存预算（MiB）<input type="number" name="cache_mb" min="32" max="20000" required></label><p>候选预览可跨天复用，达到预算的 85% 后，下一轮从最旧的候选开始清理。待筛和导出失败的预览会保留。</p><p>筛选成功后预览保留 24 小时，方便撤销。只有「保留」会在后台导出原图，失败后回到待筛。保留、不喜欢和纯养料留下评分与视觉特征，删除会清除两者。预览清理后撤销需要重建预览，可能需要联网。不会删除输入目录或已导出的文件。</p></div>
+<h3>缓存与撤销</h3><p id="learningPrivacy" hidden>手动样本和附有备注的反馈会另存一份缩小的训练图，供本机 AI 分析、改分或纠正备注。训练图不随普通预览过期。移出手动样本、撤销决定或清空已提交的备注会移除对应训练图。</p><label>预览缓存预算（MiB）<input type="number" name="cache_mb" min="32" max="20000" required></label><p>候选预览可跨天复用，达到预算的 85% 后，下一轮从最旧的候选开始清理。待筛和导出失败的预览会保留。</p><p>筛选成功后预览保留 24 小时，方便撤销。只有「保留」会在后台导出原图，失败后回到待筛。保留、不喜欢和纯养料留下评分与视觉特征，删除会清除两者。预览清理后撤销需要重建预览，可能需要联网。不会删除输入目录或已导出的文件。</p></div>
 <div class="formActions"><span id="configError" role="alert"></span><button type="submit" value="save" class="primary">保存</button><button type="button" id="cancel">取消</button><button type="submit" value="download" id="download" class="line" hidden>保存并下载模型</button></div></form>
 <aside id="guide" role="dialog" popover="manual" aria-labelledby="guideTitle">
   <div id="guideBar" class="viewerbar"><strong id="guideTitle">Pixiv · 授权来源与本机配置</strong><button type="button" popovertarget="guide" popovertargetaction="hide">关闭 ×</button></div>

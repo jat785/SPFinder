@@ -46,3 +46,14 @@ spfinder/qwen_switch.py
 !/README.md
 .build-venv/
 *.spec
+
+# Local-only edition, private model files and rollback snapshot
+/.local-v2/
+/旧版-SigLIP2/
+/experiments/
+
+# Keep personal model exports and inference files out of source control
+*.safetensors
+*.gguf
+*.npz
+*.npy

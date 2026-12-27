@@ -125,6 +125,9 @@ with tempfile.TemporaryDirectory(dir=base, prefix="smoke-") as d:
         for path in (
             "",
             "app.js",
+            "gallery.js",
+            "personal.js",
+            "training.js",
             "settings.js",
             "pixiv.md",
             "style.css",

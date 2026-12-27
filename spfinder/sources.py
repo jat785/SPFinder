@@ -127,6 +127,11 @@ def preview_image(data):
     return im
 
 
+def fingerprint(im):
+    small = im.resize((20, 20)).quantize(colors=16)
+    return hashlib.sha256(small.convert("RGB").tobytes()).hexdigest()
+
+
 def save_image(
     data,
     src,
@@ -156,8 +161,7 @@ def save_image(
                 )
             return 0
     im = preview_image(data)
-    small = im.resize((20, 20)).quantize(colors=16)
-    fp = hashlib.sha256(small.convert("RGB").tobytes()).hexdigest()
+    fp = fingerprint(im)
     thumb = (sha or hashlib.sha256(data).hexdigest()) + ".jpg"
     with db() as c:
         if c.execute("SELECT 1 FROM pictures WHERE fp=?", (fp,)).fetchone():
@@ -447,7 +451,17 @@ def collect(cfg, report):
                         )
                     except (ValueError, OSError, Image.DecompressionBombError) as exc:
                         if not errors:
-                            notes.append(f"{site} 预览失败 {network_error(exc)}")
+                            message = network_error(exc)
+                            if site == "Pixiv" and isinstance(
+                                exc, (requests.Timeout, requests.ConnectionError)
+                            ):
+                                hint = (
+                                    "请检查 pximg.net 的代理分流和节点"
+                                    if cfg.proxy
+                                    else "请检查 pximg.net 是否可直连"
+                                )
+                                message += f"。已取得作品列表，{hint}"
+                            notes.append(f"{site} 预览失败 {message}")
                         if isinstance(
                             exc, requests.HTTPError
                         ) and exc.response.status_code in (403, 429):

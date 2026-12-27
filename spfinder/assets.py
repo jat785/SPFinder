@@ -141,7 +141,8 @@ def apply_config(cfg):
         if old.preview_dir.exists() and not old.preview_dir.samefile(cfg.preview_dir):
             with storage.db() as c:
                 moved = copy_previews(c, old.preview_dir, cfg.preview_dir, rollback)
-        reuse_model(old.model_file, cfg.model_file)
+        if not storage.V2:
+            reuse_model(old.model_file, cfg.model_file)
         storage.save_config(cfg)
         rollback.pop_all()
     for src in moved:
