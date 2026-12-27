@@ -16,24 +16,34 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVER = """
 from contextlib import contextmanager
 from datetime import date
-import os, uvicorn
+import os, uvicorn, hashlib
 import numpy as np
-from spfinder import app, learning, personal, pixai, storage
+from spfinder import app, note_models, small_models, personal, pixai, storage
 
 assert storage.V2 and storage.MODE == 'isolated'
 personal.tags=lambda: ['head_tilt','backlighting']
 pixai.installed=lambda: True
 storage.init()
 cfg=storage.config()
-cfg.sites=[]
+cfg.sites=["Danbooru"]
 cfg.daily=False
 storage.save_config(cfg)
 @contextmanager
 def encoder(device):
     yield lambda img:(np.ones(1024), np.zeros(len(personal.tags())))
 pixai.encoder=encoder
-learning.qwen.session=encoder
-learning.qwen.call=lambda *args:dict(like="侧光",avoid="过亮",like_tags="",avoid_tags="")
+@contextmanager
+def analyze(cfg, stop):
+    assert cfg.note_model == "thinking"
+    yield lambda *args:dict(like="侧光",avoid="过亮",like_tags="",avoid_tags="")
+note_models.session=analyze
+small_models.FILES["thinking"]={"test.json":(2,hashlib.sha256(b"{}").hexdigest())}
+@contextmanager
+def offline(url, **options):
+    from unittest.mock import Mock
+    assert "Qwen3-VL-2B-Thinking" in url
+    yield Mock(iter_content=lambda _: [b"{}"])
+small_models.sources.request=offline
 with storage.db() as c:
     for n in range(1,4):
         name=f"{n}.jpg"
@@ -82,6 +92,7 @@ def run(base, url):
         loc = page.locator
         expect(loc("#gallery article img")).to_have_count(3)
         page.click("#gallery article img")
+        expect(loc("#noteGuide")).to_contain_text("仅保存备注")
         page.fill("#preferenceNote", "喜欢侧光，不喜欢过亮的天空。")
         for key in ("k", "s", "d", "4", "Delete", "ArrowLeft"):
             page.keyboard.press(key)
@@ -110,6 +121,22 @@ def run(base, url):
         page.fill("#preferenceNote", "第三张备注")
         page.click("#viewActions [data-action=rejected]")
         expect(loc("#viewer")).not_to_be_visible()
+        page.click("#settings")
+        choices = loc("[name=note_model]")
+        expect(choices).to_have_value("off")
+        expect(loc("#getNoteModel")).to_be_hidden()
+        choices.select_option("qwen4")
+        expect(loc("#noteModelHelp")).to_contain_text("Seppia")
+        expect(loc("#getNoteModel")).to_be_hidden()
+        choices.select_option("instruct")
+        expect(loc("#getNoteModel")).to_contain_text("4.27 GB")
+        shot("small-model", "#analysisSettings")
+        choices.select_option("thinking")
+        page.click("#getNoteModel")
+        expect(loc("#noteModelStatus")).to_contain_text("保存启用")
+        assert session.get(url + "/api/state").json()["config"]["note_model"] == "off"
+        page.click('#prefs [value="save"]')
+        expect(loc("#prefs")).not_to_be_visible()
         page.click("#trainingTab")
         expect(loc("#firstTraining")).to_be_visible()
         shot("mobile-train", "body")
@@ -164,6 +191,8 @@ def run(base, url):
         page.click("#settings")
         expect(loc("#modelName")).to_contain_text("PixAI")
         expect(loc("#learningPrivacy")).to_be_visible()
+        expect(choices).to_have_value("thinking")
+        expect(loc("#noteModelStatus")).to_contain_text("已启用")
         page.click("#closePrefs")
         assert not errors, errors
         chromium.close()

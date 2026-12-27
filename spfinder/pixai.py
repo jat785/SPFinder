@@ -69,13 +69,10 @@ def source(row, preview):
     raise FileNotFoundError()
 
 
-@contextmanager
-def encoder(device):
-    if not installed():
-        raise RuntimeError("PixAI 本地模型或运行环境缺失，请检查 .local-v2")
+def worker_env():
     cache = storage.DATA / "engine"
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-    env = {
+    return {
         **os.environ,
         "PYTHONDONTWRITEBYTECODE": "1",
         "HF_HUB_OFFLINE": "1",
@@ -85,7 +82,14 @@ def encoder(device):
         "XDG_CACHE_HOME": str(cache),
         "CUDA_CACHE_PATH": str(cache / "nv"),
     }
-    with device_lock, (cache / "pixai.log").open("wb") as err:
+
+
+@contextmanager
+def encoder(device):
+    if not installed():
+        raise RuntimeError("PixAI 本地模型或运行环境缺失，请检查 .local-v2")
+    env = worker_env()
+    with device_lock, (storage.DATA / "engine/pixai.log").open("wb") as err:
         proc = subprocess.Popen(
             [
                 str(RUNTIME),

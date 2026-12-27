@@ -54,6 +54,23 @@ def post(port, key, route, body=None, timeout=120):
         return response.json()
 
 
+def configured():
+    if local_running():
+        return KEYFILE.is_file() and bool(KEYFILE.stat().st_size)
+    return (
+        all(
+            p.is_file()
+            for p in (
+                BINARY,
+                MODEL,
+                VISION,
+                MODEL.with_name(MODEL.name.replace("00001-", "00002-")),
+            )
+        )
+        and (ROOT / "models/DFlash2").is_dir()
+    )
+
+
 def local_running():
     try:
         with socket.create_connection(("127.0.0.1", DEFAULT_PORT), timeout=0.3):

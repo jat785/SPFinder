@@ -27,7 +27,7 @@ async function drawTraining(ticket) {
   for (const [i, row] of results.entries()) {
     const card = cards.get(row.id) || createTrainingCard(row);
     const detail = card.querySelector('.sampleDetail');
-    const label = row.error || row.ai_error || (!row.encoded ? '提取中' : phase[row.state] || '已提取');
+    const label = row.error || row.ai_error || (!row.encoded ? '提取中' : notePhase(row.state) || '已提取');
     detail.querySelector('small').textContent = label;
     detail.querySelector('.sampleRating').textContent = '★'.repeat(row.stars);
     detail.querySelector('p').textContent = row.note || '点击修改星级与备注';
@@ -59,7 +59,7 @@ function trainShow(i) {
   setText('trainTitle', edit ? '编辑训练图片' : '添加训练图片');
   $('trainImage').src = edit ? '/api/training/' + r.id + '/image' : r.url;
   setText('trainPosition', edit ? '手动样本' : '第 ' + (i + 1) + ' / ' + trainRows.length + ' 张');
-  if (edit) setText('trainCount', r.error || phase[r.state] || '');
+  if (edit) setText('trainCount', r.error || notePhase(r.state) || '');
   setText('trainName', r.name);
   $('trainNote').value = r.note || '';
   $('trainArrows').hidden = edit || trainRows.length === 1;

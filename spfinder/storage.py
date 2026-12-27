@@ -96,6 +96,7 @@ class Config(BaseModel):
     daily: bool = False
     at: str = Field("03:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     device: Literal["cpu", "cuda"] = "cpu"
+    note_model: Literal["off", "instruct", "thinking", "qwen4"] = "off"
     minutes: int = Field(45, ge=1, le=480)
 
     @classmethod

@@ -18,11 +18,13 @@ from . import (
     assets,
     connections,
     learning,
+    note_models,
     personal,
     pixai,
     pixiv_auth,
     qwen,
     reviews,
+    small_models,
     sources,
     storage,
 )
@@ -315,6 +317,7 @@ def state():
         "encoded": total,
         "model": model_ready(cfg),
         "personal": model_state,
+        "note_download": small_models.status() if storage.V2 else None,
         "download": {**download_state, "total": assets.SIZE},
         "storage": {
             "mode": storage.MODE,
@@ -462,6 +465,9 @@ def configure(cfg: Config, download: bool = False):
         raise HTTPException(409, "任务进行中，请稍后再修改设置")
     started = False
     try:
+        switch = storage.V2 and cfg.note_model != config().note_model
+        if switch:
+            note_models.validate(cfg.note_model)
         if storage.V2:
             if download:
                 raise ValueError("本地版使用已安装的 PixAI")
@@ -480,6 +486,8 @@ def configure(cfg: Config, download: bool = False):
                         status["message"] + "请查看「授权来源」或取消勾选 Pixiv。"
                     )
             assets.apply_config(cfg)
+        if switch:
+            learning.switch_model(cfg.note_model)
         download_state.update(active=False, received=0, error="")
         if download and not model_ready(cfg):
             download_state["active"] = True

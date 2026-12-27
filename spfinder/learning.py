@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import annotations, personal, pixai, qwen, storage
+from . import annotations, note_models, personal, pixai, qwen, storage
 
 wake = threading.Event()
 log = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ def fail(job):
         )
 
 
-def analyze(access, job):
+def analyze(ask, job):
     key, version = job["item"], job["version"]
     with storage.db() as c:
         item = valid(c, key)
@@ -106,7 +106,7 @@ def analyze(access, job):
             return
         vocab = annotations.proposed(c, key)
     answer = annotations.extract(
-        access,
+        ask,
         item["image"] or row["image"],
         item["status"],
         item["stars"],
@@ -121,32 +121,55 @@ def analyze(access, job):
             )
 
 
+def switch_model(model):
+    # Keep completed preferences and all pending notes across a model switch.
+    with storage.db() as c:
+        c.execute("""UPDATE opinion SET state='queued',attempts=0,retry=0,error=NULL,
+                     version=lower(hex(randomblob(16))) WHERE state IN ('error','queued')""")
+    if model != "qwen4":
+        qwen.shutdown()
+    changed()
+
+
 def process(stop):
     global activity
+    cfg = storage.config()
+    if cfg.note_model == "off":
+        return
+
+    def cancelled():
+        return stop.is_set() or storage.config().note_model != cfg.note_model
+
     with storage.db() as c:
         jobs = queued(c)
-    if not jobs or stop.is_set():
+    if not jobs or cancelled():
         return
     activity = "正在分析偏好备注"
     try:
-        with pixai.device_lock, qwen.session(stop) as access:
+        with pixai.device_lock, note_models.session(cfg, stop) as ask:
             # A cold start can take over a minute. Include new decisions in this session.
             for _ in range(4):
                 with storage.db() as c:
                     jobs = queued(c)
-                if not jobs or stop.is_set():
+                if not jobs or cancelled():
                     return
                 for job in jobs:
-                    if stop.is_set():
+                    if cancelled():
                         return
                     try:
-                        analyze(access, job)
-                    except Exception as exc:  # noqa: BLE001 - isolate failures in model jobs
+                        analyze(ask, job)
+                    except Exception as exc:
+                        if cancelled():
+                            return
+                        if isinstance(
+                            exc, (BrokenPipeError, TimeoutError, ChildProcessError)
+                        ):
+                            raise
                         log.warning("备注分析失败 %s", type(exc).__name__)
                         fail(job)
     except Exception as exc:  # noqa: BLE001 - isolate failures in model jobs
-        log.warning("本地千问四暂不可用 %s", type(exc).__name__)
-        if not stop.is_set():
+        if not cancelled():
+            log.warning("本地图文模型暂不可用 %s", type(exc).__name__)
             for job in jobs:
                 fail(job)
 
@@ -214,13 +237,16 @@ def summary(c):
 
 def refine(rows, scores, clues, preview, stop):
     """Recheck an initial shortlist against visual details that may not have a tag."""
+    cfg = storage.config()
+    if cfg.note_model == "off":
+        return scores
     prompt = annotations.shortlist_prompt(clues)
     if not prompt or stop.is_set():
         return scores
     priority = np.argsort(-scores, kind="stable")[:24]
     adjusted = scores.copy()
     try:
-        with pixai.device_lock, qwen.session(stop) as access:
+        with pixai.device_lock, note_models.session(cfg, stop) as ask:
             for i in range(0, len(priority), 4):
                 if stop.is_set():
                     return scores
@@ -232,12 +258,12 @@ def refine(rows, scores, clues, preview, stop):
                         raise ValueError("预览路径无效")
                     images.append((preview / thumb).read_bytes())
                 keys = [f"image_{j + 1}" for j in range(len(images))]
-                result = qwen.call(access, images, prompt, keys)
+                result = ask(images, prompt, keys)
                 for j, key in zip(group, keys, strict=True):
                     adjusted[j] += {"-1": -0.35, "1": 0.35, "0": 0}.get(
                         result[key].strip(), 0
                     )
         return adjusted
     except Exception as exc:  # noqa: BLE001 - isolate failures in model jobs
-        log.warning("千问复核暂不可用，沿用个人排序 %s", type(exc).__name__)
+        log.warning("图文复核暂不可用，沿用个人排序 %s", type(exc).__name__)
         return scores

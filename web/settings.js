@@ -52,6 +52,64 @@ function syncPixivControls() {
   $('cancelAuth').disabled = busy;
   modelSettings();
 }
+function noteModelSettings() {
+  const d = state.note_download;
+  if (!d) return;
+  $('analysisSettings').hidden = false;
+  const model = form.elements.note_model.value;
+  const small = model === 'instruct' || model === 'thinking';
+  const installed = d.present.includes(model);
+  const link = $('noteModelLink');
+  link.hidden = model === 'off';
+  link.href = small
+    ? 'https://huggingface.co/Qwen/Qwen3-VL-2B-' + (model === 'thinking' ? 'Thinking' : 'Instruct')
+    : 'https://github.com/jat785/SPFinder/blob/main/docs/personal.md';
+  link.textContent = small ? '官方模型页 ↗' : 'Seppia 配置指南 ↗';
+  const button = $('getNoteModel');
+  button.hidden = !small || installed || d.active;
+  button.disabled = saving;
+  button.textContent = (d.model === model && d.error ? '重试下载' : '下载所选模型') + ' · 约 4.27 GB';
+  const hint = {
+    off: '按图片和评分学习。备注保存在本机，开启图文分析后会自动处理积压备注。已分析的偏好标签继续生效。',
+    instruct: '适合简短、明确的喜恶。速度优先，复杂否定和指代建议核对。',
+    thinking: '适合一张图里同时有喜欢和反感的细节。分析时间更长。',
+    qwen4: '需自行配置本机 Seppia 与千问四视觉模型。优先复用已有服务，程序自启的进程空闲 10 分钟后释放。',
+  };
+  const extra = small
+    ? ' 使用下方的 CPU 或 GPU 设置，CPU 较慢。' +
+      (installed ? '' : '从 Hugging Face 下载，沿用下方联网方式。无需安装 Seppia。')
+    : '';
+  setText('noteModelHelp', hint[model] + extra);
+  $('noteProgress').hidden = !d.active;
+  $('noteProgress').max = d.total || 1;
+  $('noteProgress').value = d.received;
+  const error = d.model === model && !installed && d.error;
+  const status = d.active
+    ? '正在下载 ' + noteModels[d.model] + ' · ' + Math.floor(100 * d.received / d.total) + '%，可以关闭设置'
+    : error || (installed ? (state.config.note_model === model ? '已启用' : '已找到模型，点击保存启用') : '');
+  setStatus('noteModelStatus', status, error ? 'issue' : installed && !d.active ? 'ok' : '');
+}
+form.elements.note_model.onchange = noteModelSettings;
+$('getNoteModel').onclick = async e => {
+  const button = e.currentTarget;
+  if (button.disabled || state.note_download.active) return;
+  const f = form.elements;
+  button.disabled = true;
+  try {
+    $('configError').textContent = '';
+    await api('learning/download', {
+      model: f.note_model.value,
+      network: f.network.value,
+      proxy_url: f.network.value === 'direct' ? '' : f.proxy_url.value.trim(),
+    });
+    await render();
+  } catch (error) {
+    $('configError').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+
 function settings() {
   if (!state) return;
   $('configError').textContent = '';
