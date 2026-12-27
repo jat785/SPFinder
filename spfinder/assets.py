@@ -27,41 +27,49 @@ class ModelError(ValueError):
     """Safe model validation messages for the local UI."""
 
 
-@lru_cache(maxsize=8)
-def _verified(path, stamp):
+@lru_cache(maxsize=40)
+def _verified(path, stamp, expected):
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest() == SHA256
+        return hashlib.file_digest(f, "sha256").hexdigest() == expected
 
 
-def installed(path):
+def verified(path, size, expected):
     try:
         info = path.lstat()
         return (
             stat.S_ISREG(info.st_mode)
-            and info.st_size == SIZE
+            and info.st_size == size
             and _verified(
-                path, (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+                path,
+                (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns),
+                expected,
             )
         )
     except OSError:
         return False
 
 
-def install(path, chunks, progress):
+def installed(path):
+    return verified(path, SIZE, SHA256)
+
+
+def install(path, chunks, progress, *, size=None, expected=None):
+    size = SIZE if size is None else size
+    expected = SHA256 if expected is None else expected
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.NamedTemporaryFile(
-        dir=path.parent, prefix=".vision-", suffix=".part", delete_on_close=False
+        dir=path.parent, prefix=".model-", suffix=".part", delete_on_close=False
     ) as f:
         digest = hashlib.sha256()
         received = 0
         for chunk in chunks:
             received += len(chunk)
-            if received > SIZE:
+            if received > size:
                 raise ModelError("模型文件过大，安装已取消")
             f.write(chunk)
             digest.update(chunk)
             progress(received)
-        if received != SIZE or digest.hexdigest() != SHA256:
+        if received != size or digest.hexdigest() != expected:
             raise ModelError("模型不完整或 SHA-256 校验失败，请重试")
         f.flush()
         os.fsync(f.fileno())

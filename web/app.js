@@ -162,7 +162,8 @@ function modelSettings() {
   $('download').hidden = state.model || !!state.personal;
   if (state.personal) {
     setText('modelName', 'PixAI Tagger v1.0 · 本地视觉模型');
-    setText('modelHelp', '千问四 high 按需分析图文。程序启动的模型空闲 10 分钟后释放，手动启动的服务不受影响。离线时仍可筛选，备注等待重试。');
+    setText('modelHelp', '仅用 PixAI 和评分即可学习并推荐。下方可选装图文模型，进一步分析备注。');
+    noteModelSettings();
     setText('storageHelp', '模型与学习库独立保存在新版目录，原 SigLIP 2 库保持不变。');
     form.elements.model_dir.readOnly = true;
     form.elements.cache_dir.readOnly = true;
@@ -394,7 +395,7 @@ async function run() {
 $('run').onclick = run;
 function schedulePoll() {
   clearTimeout(pollTimer);
-  pollTimer = setTimeout(poll, state?.counts.exporting ? 250 : state?.download.active ? 600 : 2500);
+  pollTimer = setTimeout(poll, state?.counts.exporting ? 250 : state?.download.active || state?.note_download?.active ? 600 : 2500);
 }
 async function poll() {
   if (loading || busy || saving || !state) {
@@ -408,12 +409,15 @@ async function poll() {
     if (ticket !== revision || busy || saving) return;
     if (state.download.active && !next.download.active && !prefs.open)
       toast(next.model ? '视觉模型已就绪，可生成推荐' : next.download.error);
+    if (state.note_download?.active && !next.note_download.active && !prefs.open)
+      toast(next.note_download.error || '备注模型已下载，请在设置中选择并保存');
     const learningChanged =
       next.personal &&
       ['training', 'profile'].includes(tab) &&
       Object.keys(next.personal).some(k => next.personal[k] !== state.personal?.[k]);
     const changed =
       learningChanged ||
+      state.config.note_model !== next.config.note_model ||
       state.model !== next.model ||
       state.download.active !== next.download.active ||
       state.counts.exporting !== next.counts.exporting ||

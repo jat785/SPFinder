@@ -4,6 +4,7 @@ import hashlib
 import json
 import time
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from PIL import Image
@@ -11,10 +12,27 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from . import learning, pixai, sources, storage
+from . import learning, pixai, small_models, sources, storage
 
 router = APIRouter(prefix="/api")
 MAX_BYTES = 100_000_000
+
+
+class Download(BaseModel):
+    model: Literal["instruct", "thinking"]
+    network: Literal["direct", "proxy"]
+    proxy_url: str = Field("", max_length=512)
+
+
+@router.post("/learning/download")
+def download(body: Download):
+    try:
+        proxy = storage.Config(network=body.network, proxy_url=body.proxy_url).proxy
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not small_models.start(body.model, proxy):
+        raise HTTPException(409, "另一个模型正在下载，请稍后再试")
+    return {"ok": True}
 
 
 class Note(BaseModel):

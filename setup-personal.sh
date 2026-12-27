@@ -19,3 +19,4 @@ fi
 .local-v2/runtime/bin/python -m pip install -r requirements-pixai.txt
 .venv/bin/python -m spfinder.install_pixai "$@"
 echo '个人版已安装。运行 ./start.sh 启动。'
+echo '无需千问四。可在「设置 → 偏好备注分析」下载 2B 模型，或直接用图像与评分学习。'

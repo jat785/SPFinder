@@ -4,7 +4,7 @@ import io
 import tempfile
 import threading
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +12,7 @@ import numpy as np
 from fastapi import HTTPException
 from PIL import Image
 
-from spfinder import app, learning, personal, ranking, storage, training
+from spfinder import app, learning, note_models, personal, ranking, storage, training
 
 
 class Personal(unittest.TestCase):
@@ -61,6 +61,9 @@ class Personal(unittest.TestCase):
                 },
             )
         )
+
+    def ask(self, *args):
+        return self.call(None, *args)
 
     def add(self, status="pending", axis=0, cue=0, stars=0):
         with storage.db() as c:
@@ -115,7 +118,7 @@ class Personal(unittest.TestCase):
         self.assertEqual({t["note"] for t in training.recent()}, {"A", "B"})
         job = self.jobs()[0]
         self.review("undo", [job["item"]])
-        learning.analyze(None, job)
+        learning.analyze(self.ask, job)
         self.call.assert_not_called()
         other = self.jobs()[0]
 
@@ -129,7 +132,7 @@ class Personal(unittest.TestCase):
             }
 
         self.call.side_effect = race
-        learning.analyze(None, other)
+        learning.analyze(self.ask, other)
         self.assertFalse(training.recent())
 
     def test_keep_waits_for_export(self):
@@ -144,7 +147,7 @@ class Personal(unittest.TestCase):
         with patch.object(app, "export", return_value="/test.jpg"):
             app.export_next()
         self.assertEqual(len(self.jobs()), 1)
-        learning.analyze(None, self.jobs()[0])
+        learning.analyze(self.ask, self.jobs()[0])
         self.assertIn("保留", self.call.call_args.args[2])
         self.assertEqual(training.recent()[0]["state"], "done")
         row = app.items(status="kept")[0]
@@ -160,7 +163,7 @@ class Personal(unittest.TestCase):
     def test_rejection_and_signed_adjustment(self):
         key = self.add()
         self.review("rejected", [key], notes={key: "蓝眼很好，但反感金发"})
-        learning.analyze(None, self.jobs()[0])
+        learning.analyze(self.ask, self.jobs()[0])
         self.assertIn("不喜欢", self.call.call_args.args[2])
         self.assertIn("蓝眼很好", self.call.call_args.args[2])
         self.add("pool", 1, 1)
@@ -226,7 +229,83 @@ class Personal(unittest.TestCase):
         self.review("undo", [a])
         self.assertEqual(np.linalg.norm(personal.refit()[0]), 0)
 
+    def test_off_keeps_notes_without_starting_or_retrying(self):
+        self.assertEqual(self.cfg.note_model, "off")
+        key = self.add()
+        self.review("rejected", [key], notes={key: "喜欢眼睛"})
+        scores = np.array([0.25])
+        with patch.object(note_models, "session") as start:
+            for _ in range(4):
+                learning.process(threading.Event())
+            self.assertIs(
+                learning.refine(
+                    [],
+                    scores,
+                    [{"like": "眼睛", "avoid": ""}],
+                    self.cfg.preview_dir,
+                    threading.Event(),
+                ),
+                scores,
+            )
+            start.assert_not_called()
+        with storage.db() as c:
+            self.assertEqual(
+                tuple(c.execute("SELECT note,attempts,state FROM opinion").fetchone()),
+                ("喜欢眼睛", 0, "queued"),
+            )
+        self.cfg.note_model = "thinking"
+        with (
+            patch.object(note_models.small_models, "installed", return_value=True),
+            patch.object(note_models, "session", return_value=nullcontext(self.ask)),
+            patch.object(learning.qwen, "session") as q4,
+        ):
+            app.configure(self.cfg)
+            self.assertTrue(learning.wake.is_set())
+            learning.process(threading.Event())
+            q4.assert_not_called()
+        self.assertEqual(training.recent()[0]["state"], "done")
+        self.cfg.note_model = "off"
+        app.configure(self.cfg)
+        self.assertEqual(training.recent()[0]["state"], "done")
+        self.call.assert_called_once()
+
+    def test_missing_engine_cannot_replace_current_selection(self):
+        for choice in ("instruct", "thinking", "qwen4"):
+            self.cfg.note_model = choice
+            with (
+                patch.object(learning.qwen, "configured", return_value=False),
+                self.assertRaises(HTTPException),
+            ):
+                app.configure(self.cfg)
+            self.assertEqual(storage.config().note_model, "off")
+
+    def test_old_model_result_cannot_overwrite_after_switch(self):
+        key = self.add()
+        self.review("rejected", [key], notes={key: "喜欢蓝眼睛"})
+        job = self.jobs()[0]
+
+        def switch(*args):
+            learning.switch_model("off")
+            return self.ask(*args)
+
+        learning.analyze(switch, job)
+        self.assertNotEqual(self.jobs()[0]["version"], job["version"])
+        self.assertIsNone(training.recent()[0]["answer"])
+
+    def test_switch_recovers_failed_notes(self):
+        key = self.add()
+        self.review("rejected", [key], notes={key: "test"})
+        with storage.db() as c:
+            c.execute("UPDATE opinion SET state='error',attempts=3,error='failed'")
+        self.cfg.note_model = "qwen4"
+        with patch.object(learning.qwen, "configured", return_value=True):
+            app.configure(self.cfg)
+        self.assertEqual(len(self.jobs()), 1)
+        self.assertIsNone(training.recent()[0]["error"])
+
     def test_retry_and_fallback(self):
+        self.cfg.note_model = "qwen4"
+        storage.save_config(self.cfg)
         key = self.add()
         self.review("rejected", [key], notes={key: "test"})
         for _ in range(3):
@@ -260,9 +339,9 @@ class Personal(unittest.TestCase):
         training.correct(key, edit)
         with self.assertRaises(HTTPException):
             training.correct(key, edit)
-        learning.analyze(None, stale)
+        learning.analyze(self.ask, stale)
         self.call.assert_not_called()
-        learning.analyze(None, self.jobs()[0])
+        learning.analyze(self.ask, self.jobs()[0])
         self.assertEqual(self.call.call_args.args[1], [self.data])
         note = training.recent()[0]
         self.assertEqual(note["note"], "蓝眼很好")
@@ -277,7 +356,7 @@ class Personal(unittest.TestCase):
     def test_changed_preferences_in_middle_of_refinement(self):
         key = self.add(stars=4)
         self.review("feedback", [key], notes={key: "喜欢蓝眼"})
-        learning.analyze(None, self.jobs()[0])
+        learning.analyze(self.ask, self.jobs()[0])
         first = self.add("pool", 1, 1)
         self.add("pool", 2, 0)
         self.cfg.count = 1
@@ -302,7 +381,8 @@ class Personal(unittest.TestCase):
         self.assertEqual(entry["reason"], "探索")
 
     def test_explicit_details_reach_shortlist(self):
-        from contextlib import nullcontext
+        self.cfg.note_model = "qwen4"
+        storage.save_config(self.cfg)
 
         self.add("pool", 1, 1)
         self.add("pool", 2, 0)

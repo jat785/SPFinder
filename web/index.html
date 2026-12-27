@@ -112,7 +112,7 @@
   <div class="correctionBody">
     <label for="correctText" id="correctLabel"></label>
     <textarea id="correctText" rows="5" maxlength="2000"></textarea>
-    <p>保存后 AI 会重新看图分析。清空再保存，可移除这条备注和分析结果。原有决定、评分和导出文件保持不变。</p>
+    <p>开启图文分析后，保存修改会重新分析。清空再保存，可移除这条备注和分析结果。原有决定、评分和导出文件保持不变。</p>
   </div>
   <div class="trainingActions"><span id="correctionMessage" role="status"></span><button class="primary" id="saveCorrection">保存修改</button></div>
 </dialog>
@@ -124,6 +124,23 @@
 <p id="modelHelp"></p>
 <div class="probe"><button type="button" data-test="model">测试模型下载连接</button><span role="status"></span></div>
 </div>
+<section id="analysisSettings" class="modelBox" hidden>
+  <label>偏好备注分析 · 可选
+    <select name="note_model" aria-describedby="noteModelHelp">
+      <option value="off">仅保存备注 · 无需额外模型</option>
+      <option value="instruct">Qwen3-VL-2B Instruct · 快速</option>
+      <option value="thinking">Qwen3-VL-2B Thinking · 深入分析</option>
+      <option value="qwen4">千问四 high · 已有 Seppia</option>
+    </select>
+  </label>
+  <p id="noteModelHelp"></p>
+  <div class="probe">
+    <button type="button" class="line" id="getNoteModel" hidden>下载所选模型</button>
+    <a id="noteModelLink" target="_blank" rel="noopener noreferrer" hidden>查看模型</a>
+    <span id="noteModelStatus" role="status"></span>
+  </div>
+  <progress id="noteProgress" aria-label="备注模型下载进度" hidden></progress>
+</section>
 <label>模型目录<input name="model_dir" required spellcheck="false"></label>
 <label>缓存目录<input name="cache_dir" required spellcheck="false"></label>
 <p id="storageHelp">填写独立的绝对路径。更换目录后会复制已验证的模型、迁移已有预览，原模型文件不删除。</p>
