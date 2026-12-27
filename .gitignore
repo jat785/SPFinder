@@ -29,6 +29,15 @@ pixiv_login_error
 *.log
 *.pem
 *.key
+*.p8
+*.token
+*.cookie
+*credentials.json
+*secrets.json
+*.sqlite3
+*.sqlite3-*
+*.sqlite-*
+*.db.bak
 *.p12
 *.pfx
 *.zip
@@ -41,7 +50,6 @@ pixiv_login_error
 .vscode/
 build/
 dist/
-spfinder/qwen_switch.py
 /*.md
 !/README.md
 .build-venv/
@@ -51,6 +59,8 @@ spfinder/qwen_switch.py
 /.local-v2/
 /旧版-SigLIP2/
 /experiments/
+/tools/validate_personal.py
+/spfinder/qwen_switch.py
 
 # Keep personal model exports and inference files out of source control
 *.safetensors

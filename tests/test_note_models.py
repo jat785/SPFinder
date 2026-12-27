@@ -102,10 +102,13 @@ class NoteModels(unittest.TestCase):
     def test_offline_install_and_change_detection(self):
         (self.base / self.target.name).write_bytes(self.data)
         small_models.install("thinking", source=self.base)
-        note_models.validate("thinking")
-        self.target.write_bytes(b"z" * len(self.data))
-        with self.assertRaises(ValueError):
+        # Reproduce a coarse filesystem clock without depending on scheduling.
+        original = self.target.lstat()
+        with patch.object(Path, "lstat", return_value=original):
             note_models.validate("thinking")
+            self.target.write_bytes(b"z" * len(self.data))
+            with self.assertRaises(ValueError):
+                note_models.validate("thinking")
         self.request.assert_not_called()
 
     def test_small_answers_must_match_expected_keys(self):

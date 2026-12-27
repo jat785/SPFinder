@@ -27,24 +27,27 @@ class ModelError(ValueError):
     """Safe model validation messages for the local UI."""
 
 
-@lru_cache(maxsize=40)
-def _verified(path, stamp, expected):
+def matches_digest(path, expected):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest() == expected
+
+
+@lru_cache(maxsize=8)
+def _verified_weight(path, stamp, expected):
+    return matches_digest(path, expected)
 
 
 def verified(path, size, expected):
     try:
         info = path.lstat()
-        return (
-            stat.S_ISREG(info.st_mode)
-            and info.st_size == size
-            and _verified(
-                path,
-                (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns),
-                expected,
-            )
-        )
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            return False
+        # Rapid same-size writes can have identical Windows timestamps.
+        # Only cache large weights. Always read metadata and tokenizer files.
+        if size < 16 * CHUNK:
+            return matches_digest(path, expected)
+        stamp = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+        return _verified_weight(path, stamp, expected)
     except OSError:
         return False
 
